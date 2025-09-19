@@ -781,6 +781,12 @@
                                 <strong class="totals-title">{{__('db.Items')}}</strong><strong id="item">0 (0)</strong>
                             </div>
                             <div class="col-sm-4 col-6">
+                                <strong class="totals-title">{{__('db.Delivered')}}</strong><strong id="total-dqty">0</strong>
+                            </div>
+                            <div class="col-sm-4 col-6">
+                                <strong class="totals-title">{{__('db.D.Status')}}</strong><strong id="total-dstatus">0/0</strong>
+                            </div>
+                            <div class="col-sm-4 col-6">
                                 <strong class="totals-title">{{__('db.Total')}}</strong><strong id="subtotal">{{number_format(0, $general_setting->decimal, '.', '')}}</strong>
                             </div>
                             @if ($handle_discount_active)
@@ -1124,6 +1130,10 @@
                                         <div class="col-md-4 form-group">
                                             <label>{{__('db.Quantity')}}</label>
                                             <input type="text" name="edit_qty" class="form-control numkey">
+                                        </div>
+                                        <div class="col-md-4 form-group">
+                                            <label>{{__('db.Delivered quantity')}}</label>
+                                            <input type="number" step="any" name="edit_d_qty" class="form-control numkey">
                                         </div>
                                         <div class="col-md-4 form-group">
                                             <label>{{__('db.Unit Discount')}}</label>
@@ -2369,25 +2379,33 @@
 
         cols += '</td>';
         cols += '<td class="col-sm-2 product-price d-none d-md-block"></td>';
-        cols += '<td class="col-sm-3" style="min-width:140px"><div class="input-group"><span class="input-group-btn">';
+    cols += '<td class="col-sm-3"><div class="input-group"><span class="input-group-btn">';
+    if (!data[18] || data[18] == 'null') {
+        cols += '<button type="button" class="btn btn-default minus" style="padding:5px 8px"><i class="dripicons-minus"></i></button></span>';
+    }
+    cols += '<input type="text" name="qty[]" class="form-control qty numkey input-number" step="any" value="'+data[15]+'" required><span class="input-group-btn">';
+    if (!data[18] || data[18] == 'null') {
+        cols += '<button type="button" class="btn btn-default plus" style="padding:5px 8px"><i class="dripicons-plus"></i></button>';
+    }
+    cols += '</span></div>';
 
-        // Always show delete button
-        cols += '<button type="button" class="ibtnDel btn btn-danger btn-sm mr-2" style="padding:5px"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg></button></span>';
+    // Delivered quantity
+    cols += '<div>{{__("db.Delivered")}}:</div>';
+    cols += '<div class="input-group"><span class="input-group-btn">';
+    if (!data[18] || data[18] == 'null') {
+        cols += '<button type="button" class="btn btn-default dminus" style="padding:5px 8px"><i class="dripicons-minus"></i></button></span>';
+    }
+    cols += '<input type="text" name="dqty[]" class="form-control dqty numkey input-number" step="any" value="'+data[23]+'" required>';
+    if (!data[18] || data[18] == 'null') {
+        cols += '<span class="input-group-btn"><button type="button" class="btn btn-default dplus" style="padding:5px 8px"><i class="dripicons-plus"></i></button>';
+    }
+    cols += '</span></div>';
 
-        // If no IMEI, show minus button
-        if (!data[18] || data[18] == 'null') {
-            cols += '<button type="button" class="btn btn-default minus mr-1" style="padding:5px"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" /></svg></button>';
-        }
+    // Delivery Status
+    cols += '<div class="dstatus">' + data[24] + '</div>';
+    cols += '<input type="hidden" name="dstatus[]" class="dstatus-value" />';
 
-        // Input field
-        cols += '<input type="text" name="qty[]" class="form-control qty numkey input-number" step="any" value="'+data[15]+'" max="'+data[19].trim()+'" required><span class="input-group-btn">';
-
-        // If no IMEI, show plus button
-        if (!data[18] || data[18] == 'null') {
-            cols += '<button type="button" class="btn btn-default plus ml-1" style="padding:5px"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg></button>';
-        }
-
-        cols += '</span></div></td>';
+    cols += '</td>';
 
         cols += '<td class="col-sm-2 sub-total"></td>';
         cols += '<input type="hidden" class="product-code" name="product_code[]" value="' + data[1] + '"/>';
@@ -3357,18 +3375,15 @@
     });
 
     //Change quantity
-    $("#myTable").on('input', '.qty', function() {
-        rowindex = $(this).closest('tr').index();
-        if($(this).val() < 0 && $(this).val() != '') {
-            $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .qty').val(1);
-            alert("Quantity can't be less than 0");
-        }
-        if(is_variant[rowindex]){
-            checkQuantity($(this).val(), true);
-        }else{
-            checkDiscount($(this).val(), 'input');
-        }
-    });
+$("#myTable").on('input', '.qty', function() {
+    rowindex = $(this).closest('tr').index();
+    if($(this).val() < 1 && $(this).val() != '') {
+      $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .qty').val(1);
+      alert("Quantity can't be less than 1");
+    }
+    checkDiscount($(this).val(), true);
+    updateDstatus(rowindex);
+});
 
     $("#myTable").on('click', '.qty', function() {
         rowindex = $(this).closest('tr').index();

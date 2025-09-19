@@ -3365,416 +3365,122 @@ public function store(StoreSaleRequest $request)
 
     public function update(Request $request, $id)
     {
-        $data = $request->except('document');
-        $document = $request->document;
-        $lims_sale_data = Sale::find($id);
+        DB::beginTransaction();
+        try {
+            $data = $request->except('document');
+            $document = $request->document;
 
-        if(cache()->has('general_setting'))
-        {
-            $general_setting = cache()->get('general_setting');
-        }else {
-            $general_setting = GeneralSetting::latest()->first();
-            cache()->put('general_setting', $general_setting, 60 * 60 * 24);
-        }
-        if(in_array('restaurant',explode(',',$general_setting->modules))){
-            $topping_product = $data['topping_product'] ?? [];
-        }
-
-        if ($document) {
-            $v = Validator::make(
-                [
-                    'extension' => strtolower($request->document->getClientOriginalExtension()),
-                ],
-                [
-                    'extension' => 'in:jpg,jpeg,png,gif,pdf,csv,docx,xlsx,txt',
-                ]
-            );
-            if ($v->fails())
-                return redirect()->back()->withErrors($v->errors());
-
-            $this->fileDelete(public_path('documents/sale/'), $lims_sale_data->document);
-
-            $ext = pathinfo($document->getClientOriginalName(), PATHINFO_EXTENSION);
-            $documentName = date("Ymdhis");
-            if(!config('database.connections.saleprosaas_landlord')) {
-                $documentName = $documentName . '.' . $ext;
-                $document->move(public_path('documents/sale'), $documentName);
+            if ($document) {
+                $v = Validator::make(
+                    [
+                        'extension' => strtolower($request->document->getClientOriginalExtension()),
+                    ],
+                    [
+                        'extension' => 'in:jpg,jpeg,png,gif,pdf,csv,docx,xlsx,txt',
+                    ]
+                );
+                if ($v->fails())
+                    return redirect()->back()->withErrors($v->errors());
             }
-            else {
-                $documentName = $this->getTenantId() . '_' . $documentName . '.' . $ext;
-                $document->move(public_path('documents/sale'), $documentName);
-            }
-            $data['document'] = $documentName;
-        }
-        $balance = $data['grand_total'] - $data['paid_amount'];
-        if($balance < 0 || $balance > 0)
-            $data['payment_status'] = 2;
-        else
-            $data['payment_status'] = 4;
 
-        $lims_product_sale_data = Product_Sale::where('sale_id', $id)->get();
-        if(in_array('restaurant',explode(',',$general_setting->modules))){
-            // Delete old product sales
-            Product_Sale::where('sale_id', $id)->delete();
-        }
+            $lims_sale_data = Sale::find($id);
+            $lims_product_sale_data = Product_Sale::where('sale_id', $id)->get();
 
-        // if (isset($data['created_at'])) {
-        //     $date = DateTime::createFromFormat('Y-m-d', $data['created_at']);
+            $product_id = $data['product_id'];
+            $qty = $data['qty'];
+            $dqty = $data['dqty'] ?? [];
+            $sale_unit = $data['sale_unit'];
 
-        //     if ($date) {
-        //         $data['created_at'] = $date->format('Y-m-d H:i:s');
-        //     } else {
-        //         // fallback or error
-        //         $data['created_at'] = date('Y-m-d H:i:s');
-        //     }
+            // Adjust stock based on dqty changes
+            if ($lims_sale_data->sale_status == 1) {
+                foreach ($lims_product_sale_data as $product_sale) {
+                    $old_dqty = $product_sale->dqty;
+                    $lims_product_data = Product::find($product_sale->product_id);
+                    $lims_sale_unit_data = Unit::find($product_sale->sale_unit_id);
 
-        // } else {
-        //     $data['created_at'] = date('Y-m-d H:i:s');
-        // }
-        $product_id = $data['product_id'];
-        $imei_number = $data['imei_number'];
-        if(isset($data['product_batch_id'])){
-            $product_batch_id = $data['product_batch_id'];
-        }else{
-            $product_batch_id = null;
-        }
-        $product_code = $data['product_code'];
-        if(!empty($data['product_variant_id']))
-            $product_variant_id = $data['product_variant_id'];
-        else
-            $product_variant_id = null;
-        $qty = $data['qty'];
-        $sale_unit = $data['sale_unit'];
-        $net_unit_price = $data['net_unit_price'];
-        $discount = $data['discount'];
-        $tax_rate = $data['tax_rate'];
-        $tax = $data['tax'];
-        $total = $data['subtotal'];
-        $old_product_id = [];
-        $product_sale = [];
-        foreach ($lims_product_sale_data as  $key => $product_sale_data) {
-            $old_product_id[] = $product_sale_data->product_id;
-            $old_product_variant_id[] = null;
-            $lims_product_data = Product::find($product_sale_data->product_id);
-
-            if( ($lims_sale_data->sale_status == 1) && ($lims_product_data->type == 'combo') ) {
-                // if(!in_array('manufacturing',explode(',',config('addons')))) {
-                    $product_list = explode(",", $lims_product_data->product_list);
-                    $variant_list = explode(",", $lims_product_data->variant_list);
-                    if($lims_product_data->variant_list)
-                        $variant_list = explode(",", $lims_product_data->variant_list);
-                    else
-                        $variant_list = [];
-                    $qty_list = explode(",", $lims_product_data->qty_list);
-
-                    foreach ($product_list as $index=>$child_id) {
-                        $child_data = Product::find($child_id);
-                        if(count($variant_list) && $variant_list[$index]) {
-                            $child_product_variant_data = ProductVariant::where([
-                                ['product_id', $child_id],
-                                ['variant_id', $variant_list[$index]]
-                            ])->first();
-
-                            $child_warehouse_data = Product_Warehouse::where([
-                                ['product_id', $child_id],
-                                ['variant_id', $variant_list[$index]],
-                                ['warehouse_id', $lims_sale_data->warehouse_id ],
-                            ])->first();
-
-                            $child_product_variant_data->qty += $product_sale_data->qty * $qty_list[$index];
-                            $child_product_variant_data->save();
+                    if ($lims_sale_unit_data) {
+                        if ($lims_sale_unit_data->operator == '*') {
+                            $old_dqty *= $lims_sale_unit_data->operation_value;
+                        } else {
+                            $old_dqty /= $lims_sale_unit_data->operation_value;
                         }
-                        else {
-                            $child_warehouse_data = Product_Warehouse::where([
-                                ['product_id', $child_id],
-                                ['warehouse_id', $lims_sale_data->warehouse_id ],
-                            ])->first();
-                        }
-
-                        $child_data->qty += $product_sale_data->qty * $qty_list[$index];
-                        $child_warehouse_data->qty += $product_sale_data->qty * $qty_list[$index];
-
-                        $child_data->save();
-                        $child_warehouse_data->save();
                     }
-                // }
-            }
 
-            if( ($lims_sale_data->sale_status == 1) && ($product_sale_data->sale_unit_id != 0)) {
-                $old_product_qty = $product_sale_data->qty;
-                $lims_sale_unit_data = Unit::find($product_sale_data->sale_unit_id);
-                if ($lims_sale_unit_data->operator == '*')
-                    $old_product_qty = $old_product_qty * $lims_sale_unit_data->operation_value;
-                else
-                    $old_product_qty = $old_product_qty / $lims_sale_unit_data->operation_value;
-                if($product_sale_data->variant_id) {
-                    $lims_product_variant_data = ProductVariant::select('id', 'qty')->FindExactProduct($product_sale_data->product_id, $product_sale_data->variant_id)->first();
-                    $lims_product_warehouse_data = Product_Warehouse::FindProductWithVariant($product_sale_data->product_id, $product_sale_data->variant_id, $lims_sale_data->warehouse_id)
-                    ->first();
-                    $old_product_variant_id[$key] = $lims_product_variant_data->id;
-                    $lims_product_variant_data->qty += $old_product_qty;
-                    $lims_product_variant_data->save();
-                }
-                elseif($product_sale_data->product_batch_id) {
+                    // Add back old delivered quantity to stock
+                    $lims_product_data->qty += $old_dqty;
+                    $lims_product_data->save();
+
                     $lims_product_warehouse_data = Product_Warehouse::where([
-                        ['product_id', $product_sale_data->product_id],
-                        ['product_batch_id', $product_sale_data->product_batch_id],
+                        ['product_id', $product_sale->product_id],
                         ['warehouse_id', $lims_sale_data->warehouse_id]
                     ])->first();
 
-                    $product_batch_data = ProductBatch::find($product_sale_data->product_batch_id);
-                    $product_batch_data->qty += $old_product_qty;
-                    $product_batch_data->save();
-                }
-                else
-                    $lims_product_warehouse_data = Product_Warehouse::FindProductWithoutVariant($product_sale_data->product_id, $lims_sale_data->warehouse_id)
-                    ->first();
-                $lims_product_data->qty += $old_product_qty;
-                $lims_product_warehouse_data->qty += $old_product_qty;
-
-                //returning imei number if exist
-                if($product_sale_data->imei_number && !str_contains($product_sale_data->imei_number, "null")) {
-                // if(!str_contains($product_sale_data->imei_number, "null")) {
-                    if($lims_product_warehouse_data->imei_number)
-                        $lims_product_warehouse_data->imei_number .= ',' . $product_sale_data->imei_number;
-                    else
-                        $lims_product_warehouse_data->imei_number = $product_sale_data->imei_number;
-                }
-
-                $lims_product_data->save();
-                $lims_product_warehouse_data->save();
-            }
-            else {
-                if($product_sale_data->variant_id) {
-                    $lims_product_variant_data = ProductVariant::select('id', 'qty')->FindExactProduct($product_sale_data->product_id, $product_sale_data->variant_id)->first();
-                    $lims_product_warehouse_data = Product_Warehouse::FindProductWithVariant($product_sale_data->product_id, $product_sale_data->variant_id, $lims_sale_data->warehouse_id)
-                    ->first();
-                    $old_product_variant_id[$key] = $lims_product_variant_data->id;
-                }
-            }
-
-            if($product_sale_data->variant_id && !(in_array($old_product_variant_id[$key], $product_variant_id)) ){
-                $product_sale_data->delete();
-            }
-            elseif( !(in_array($old_product_id[$key], $product_id)) )
-                $product_sale_data->delete();
-        }
-        //dealing with new products
-        $product_variant_id = [];
-        foreach ($product_id as $key => $pro_id) {
-            $lims_product_data = Product::find($pro_id);
-            $product_sale['variant_id'] = null;
-            if($lims_product_data->type == 'combo' && $data['sale_status'] == 1) {
-                // if(!in_array('manufacturing',explode(',',config('addons')))) {
-                    $product_list = explode(",", $lims_product_data->product_list);
-                    $variant_list = explode(",", $lims_product_data->variant_list);
-                    if($lims_product_data->variant_list)
-                        $variant_list = explode(",", $lims_product_data->variant_list);
-                    else
-                        $variant_list = [];
-                    $qty_list = explode(",", $lims_product_data->qty_list);
-
-                    foreach ($product_list as $index => $child_id) {
-                        $child_data = Product::find($child_id);
-                        if(count($variant_list) && $variant_list[$index]) {
-                            $child_product_variant_data = ProductVariant::where([
-                                ['product_id', $child_id],
-                                ['variant_id', $variant_list[$index] ],
-                            ])->first();
-
-                            $child_warehouse_data = Product_Warehouse::where([
-                                ['product_id', $child_id],
-                                ['variant_id', $variant_list[$index] ],
-                                ['warehouse_id', $data['warehouse_id'] ],
-                            ])->first();
-
-                            $child_product_variant_data->qty -= $qty[$key] * $qty_list[$index];
-                            $child_product_variant_data->save();
-                        }
-                        else {
-                            $child_warehouse_data = Product_Warehouse::where([
-                                ['product_id', $child_id],
-                                ['warehouse_id', $data['warehouse_id'] ],
-                            ])->first();
-                        }
-
-
-                        $child_data->qty -= $qty[$key] * $qty_list[$index];
-                        $child_warehouse_data->qty -= $qty[$key] * $qty_list[$index];
-
-                        $child_data->save();
-                        $child_warehouse_data->save();
-                    // }
-                }
-            }
-            if($sale_unit[$key] != 'n/a') {
-                $lims_sale_unit_data = Unit::where('unit_name', $sale_unit[$key])->first();
-                $sale_unit_id = $lims_sale_unit_data->id;
-                if($lims_product_data->is_variant) {
-                    $lims_product_variant_data = ProductVariant::select('id', 'variant_id', 'qty')->FindExactProductWithCode($pro_id, $product_code[$key])->first();
-                    $lims_product_warehouse_data = Product_Warehouse::FindProductWithVariant($pro_id, $lims_product_variant_data->variant_id, $data['warehouse_id'])
-                    ->first();
-                    $product_sale['variant_id'] = $lims_product_variant_data->variant_id;
-                    $product_variant_id[$key] = $lims_product_variant_data->id;
-                }
-                else {
-                    $product_variant_id[$key] = Null;
-                }
-
-                if($data['sale_status'] == 1) {
-                    $new_product_qty = $qty[$key];
-                    if ($lims_sale_unit_data->operator == '*') {
-                        $new_product_qty = $new_product_qty * $lims_sale_unit_data->operation_value;
-                    } else {
-                        $new_product_qty = $new_product_qty / $lims_sale_unit_data->operation_value;
-                    }
-
-                    if($product_sale['variant_id']) {
-                        $lims_product_variant_data->qty -= $new_product_qty;
-                        $lims_product_variant_data->save();
-                    }
-                    elseif($product_batch_id != null && $product_batch_id[$key]) {
-                        $lims_product_warehouse_data = Product_Warehouse::where([
-                            ['product_id', $pro_id],
-                            ['product_batch_id', $product_batch_id[$key] ],
-                            ['warehouse_id', $data['warehouse_id'] ]
-                        ])->first();
-
-                        $product_batch_data = ProductBatch::find($product_batch_id[$key]);
-                        $product_batch_data->qty -= $new_product_qty;
-                        $product_batch_data->save();
-                    }
-                    else {
-                        $lims_product_warehouse_data = Product_Warehouse::FindProductWithoutVariant($pro_id, $data['warehouse_id'])
-                        ->first();
-                    }
-                    $lims_product_data->qty -= $new_product_qty;
-                    $lims_product_warehouse_data->qty -= $new_product_qty;
-
-                    //deduct imei number if available
-                    if($imei_number[$key] && !str_contains($imei_number[$key], "null")) {
-                    // if(!str_contains($imei_number[$key], "null")) {
-                        $imei_numbers = explode(",", $imei_number[$key]);
-                        $all_imei_numbers = explode(",", $lims_product_warehouse_data->imei_number);
-                        foreach ($imei_numbers as $number) {
-                            if (($j = array_search($number, $all_imei_numbers)) !== false) {
-                                unset($all_imei_numbers[$j]);
-                            }
-                        }
-                        $lims_product_warehouse_data->imei_number = implode(",", $all_imei_numbers);
+                    if ($lims_product_warehouse_data) {
+                        $lims_product_warehouse_data->qty += $old_dqty;
                         $lims_product_warehouse_data->save();
                     }
+                }
+            }
 
+            // Delete old product sale records
+            Product_Sale::where('sale_id', $id)->delete();
+
+            // Add new product sale records and deduct new dqty from stock
+            foreach ($product_id as $key => $pro_id) {
+                $new_dqty = isset($dqty[$key]) ? $dqty[$key] : $qty[$key];
+                $lims_product_data = Product::find($pro_id);
+                $lims_sale_unit_data = Unit::where('unit_name', $sale_unit[$key])->first();
+
+                $stock_deduction_qty = $new_dqty;
+                if ($lims_sale_unit_data) {
+                    if ($lims_sale_unit_data->operator == '*') {
+                        $stock_deduction_qty *= $lims_sale_unit_data->operation_value;
+                    } else {
+                        $stock_deduction_qty /= $lims_sale_unit_data->operation_value;
+                    }
+                }
+
+                // Deduct new delivered quantity from stock
+                if ($data['sale_status'] == 1) {
+                    $lims_product_data->qty -= $stock_deduction_qty;
                     $lims_product_data->save();
-                    $lims_product_warehouse_data->save();
-                }
-            }
-            else
-                $sale_unit_id = 0;
 
-
-            //collecting mail data
-            if($product_sale['variant_id']) {
-                $variant_data = Variant::select('name')->find($product_sale['variant_id']);
-                $mail_data['products'][$key] = $lims_product_data->name . ' [' . $variant_data->name . ']';
-            }
-            else
-                $mail_data['products'][$key] = $lims_product_data->name;
-
-            if($lims_product_data->type == 'digital')
-                $mail_data['file'][$key] = url('/product/files').'/'.$lims_product_data->file;
-            else
-                $mail_data['file'][$key] = '';
-            if($sale_unit_id)
-                $mail_data['unit'][$key] = $lims_sale_unit_data->unit_code;
-            else
-                $mail_data['unit'][$key] = '';
-
-            $product_sale['sale_id'] = $id ;
-            $product_sale['product_id'] = $pro_id;
-            if($imei_number[$key] && !str_contains($imei_number[$key], "null")) {
-                $product_sale['imei_number'] = $imei_number[$key];
-            } else {
-                $product_sale['imei_number'] = null;
-            }
-            $product_sale['product_batch_id'] = $product_batch_id[$key] ?? null;
-            $product_sale['qty'] = $mail_data['qty'][$key] = $qty[$key];
-            $product_sale['sale_unit_id'] = $sale_unit_id;
-            $product_sale['net_unit_price'] = $net_unit_price[$key];
-            $product_sale['discount'] = $discount[$key];
-            $product_sale['tax_rate'] = $tax_rate[$key];
-            $product_sale['tax'] = $tax[$key];
-            $product_sale['total'] = $mail_data['total'][$key] = $total[$key];
-            //return $old_product_variant_id;
-
-            if(in_array('restaurant',explode(',',$general_setting->modules))){
-
-                $product_sale['topping_id'] = $topping_product[$key] ?? null;
-
-                Product_Sale::create($product_sale);
-
-            }else{
-
-                if($product_sale['variant_id'] && in_array($product_variant_id[$key], $old_product_variant_id)) {
-                    Product_Sale::where([
+                    $lims_product_warehouse_data = Product_Warehouse::where([
                         ['product_id', $pro_id],
-                        ['variant_id', $product_sale['variant_id']],
-                        ['sale_id', $id]
-                    ])->update($product_sale);
-                }
-                elseif( $product_sale['variant_id'] === null && (in_array($pro_id, $old_product_id)) ) {
-                    Product_Sale::where([
-                        ['sale_id', $id],
-                        ['product_id', $pro_id]
-                    ])->update($product_sale);
-                }
-                else
-                    Product_Sale::create($product_sale);
-            }
-        }
-        //return $product_variant_id;
-        $lims_sale_data->update($data);
-        //inserting data for custom fields
-        $custom_field_data = [];
-        $custom_fields = CustomField::where('belongs_to', 'sale')->select('name', 'type')->get();
-        foreach ($custom_fields as $type => $custom_field) {
-            $field_name = str_replace(' ', '_', strtolower($custom_field->name));
-            if(isset($data[$field_name])) {
-                if($custom_field->type == 'checkbox' || $custom_field->type == 'multi_select')
-                    $custom_field_data[$field_name] = implode(",", $data[$field_name]);
-                else
-                    $custom_field_data[$field_name] = $data[$field_name];
-            }
-        }
-        if(count($custom_field_data))
-            DB::table('sales')->where('id', $lims_sale_data->id)->update($custom_field_data);
-        $lims_customer_data = Customer::find($data['customer_id']);
-        $message = 'Sale updated successfully';
-        //collecting mail data
-        $mail_setting = MailSetting::latest()->first();
-        if($lims_customer_data->email && $mail_setting) {
-            $mail_data['email'] = $lims_customer_data->email;
-            $mail_data['reference_no'] = $lims_sale_data->reference_no;
-            $mail_data['sale_status'] = $lims_sale_data->sale_status;
-            $mail_data['payment_status'] = $lims_sale_data->payment_status;
-            $mail_data['total_qty'] = $lims_sale_data->total_qty;
-            $mail_data['total_price'] = $lims_sale_data->total_price;
-            $mail_data['order_tax'] = $lims_sale_data->order_tax;
-            $mail_data['order_tax_rate'] = $lims_sale_data->order_tax_rate;
-            $mail_data['order_discount'] = $lims_sale_data->order_discount;
-            $mail_data['shipping_cost'] = $lims_sale_data->shipping_cost;
-            $mail_data['grand_total'] = $lims_sale_data->grand_total;
-            $mail_data['paid_amount'] = $lims_sale_data->paid_amount;
-            $this->setMailInfo($mail_setting);
-            try{
-                Mail::to($mail_data['email'])->send(new SaleDetails($mail_data));
-            }
-            catch(\Exception $e){
-                $message = "Sale updated successfully Please setup your <a href='setting/mail_setting'>mail setting</a> to send mail";
-            }
-        }
+                        ['warehouse_id', $data['warehouse_id']]
+                    ])->first();
 
-        return redirect('sales')->with('message', $message);
+                    if ($lims_product_warehouse_data) {
+                        $lims_product_warehouse_data->qty -= $stock_deduction_qty;
+                        $lims_product_warehouse_data->save();
+                    }
+                }
+
+                // Create new product sale record
+                $product_sale = new Product_Sale();
+                $product_sale->sale_id = $id;
+                $product_sale->product_id = $pro_id;
+                $product_sale->qty = $qty[$key];
+                $product_sale->dqty = $new_dqty;
+                $product_sale->dstatus = ($dqty[$key] ?? $qty[$key]) . ' / ' . $qty[$key];
+                $product_sale->sale_unit_id = $lims_sale_unit_data ? $lims_sale_unit_data->id : null;
+                $product_sale->net_unit_price = $data['net_unit_price'][$key];
+                $product_sale->discount = $data['discount'][$key];
+                $product_sale->tax_rate = $data['tax_rate'][$key];
+                $product_sale->tax = $data['tax'][$key];
+                $product_sale->total = $data['subtotal'][$key];
+                $product_sale->save();
+            }
+
+            // Update sale data
+            $lims_sale_data->update($data);
+
+            DB::commit();
+            return redirect('sales')->with('message', 'Sale updated successfully');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->with('error', $e->getMessage());
+        }
     }
 
     public function printLastReciept()

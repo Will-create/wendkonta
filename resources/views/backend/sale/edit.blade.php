@@ -103,6 +103,8 @@
                                                     <tr>
                                                         <th>{{__('db.name')}}</th>
                                                         <th>{{__('db.Quantity')}}</th>
+                                                        <th>{{__('db.Delivered quantity')}}</th>
+                                                        <th>{{__('db.Delivery Status')}}</th>
                                                         <th>{{__('db.Net Unit Price')}}</th>
                                                         <th>{{__('db.Discount')}}</th>
                                                         <th>{{__('db.Tax')}}</th>
@@ -231,6 +233,15 @@
                                                             @endif
                                                             </span></div>
                                                         </td>
+                                                        <td>
+                                                            <div class="input-group">
+                                                                <span class="input-group-btn"><button type="button" class="btn btn-default dminus mr-1" style="padding:5px 8px"><i class="dripicons-minus"></i></button></span>
+                                                                <input type="text" name="dqty[]" class="form-control dqty numkey input-number" value="{{$product_sale->dqty ?? $product_sale->qty}}" style="font-size:13px;max-width:50px;padding: 0 0;text-align:center" step="any" required/>
+                                                                <span class="input-group-btn"><button type="button" class="btn btn-default dplus ml-1" style="padding:5px 8px"><i class="dripicons-plus"></i></button></span>
+                                                            </div>
+                                                        </td>
+                                                        <td class="dstatus">{{$product_sale->dqty ?? $product_sale->qty}}/{{$product_sale->qty}}</td>
+                                                        <input type="hidden" name="dstatus[]" class="dstatus-value" value="{{$product_sale->dqty ?? $product_sale->qty}}/{{$product_sale->qty}}"/>
 
                                                         <td class="net_unit_price">
                                                             @if(in_array('restaurant',explode(',',$general_setting->modules)) && !empty($toppings))
@@ -288,7 +299,9 @@
                                                 </tbody>
                                                 <tfoot class="tfoot active">
                                                     <th>{{__('db.Total')}}</th>
-                                                    <th id="total-qty">{{$lims_sale_data->total_qty}}</th>
+                                                    <th id="total-qty" class="text-center">{{$lims_sale_data->total_qty}}</th>
+                                                    <th id="total-dqty" class="text-center">0</th>
+                                                    <th id="total-dstatus" class="text-center">0/0</th>
                                                     <th></th>
                                                     <th id="total-discount">{{ number_format((float)$lims_sale_data->total_discount, $general_setting->decimal, '.', '')}}</th>
                                                     <th id="total-tax">{{ number_format((float)$lims_sale_data->total_tax, $general_setting->decimal, '.', '')}}</th>
@@ -550,6 +563,10 @@
                             <div class="col-md-4 form-group">
                                 <label>{{__('db.Quantity')}}</label>
                                 <input type="number" step="any" name="edit_qty" class="form-control numkey">
+                            </div>
+                             <div class="col-md-4 form-group">
+                                <label>{{__('db.Delivered quantity')}}</label>
+                                <input type="number" step="any" name="edit_d_qty" class="form-control numkey">
                             </div>
                             <div class="col-md-4 form-group">
                                 <label>{{__('db.Unit Discount')}}</label>
@@ -940,7 +957,41 @@ $("#myTable").on('input', '.qty', function() {
         checkQuantity($(this).val(), true);
     else
         checkDiscount($(this).val(), true);
+
+    updateDstatus(rowindex);
 });
+
+//Change delivered quantity
+$("#myTable").on('input', '.dqty', function() {
+    rowindex = $(this).closest('tr').index();
+    var dqty = parseFloat($(this).val());
+
+    if (!dqty)
+        return;
+
+    var qty = parseFloat($('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .qty').val()) || 0;
+
+    if (dqty < 0) {
+        $(this).val(0);
+        dqty = 0;
+    }
+
+    if (dqty > qty) {
+        $(this).val(qty);
+        dqty = qty;
+    }
+
+    updateDstatus(rowindex);
+});
+
+function updateDstatus(rowindex) {
+    var qty = parseFloat($('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .qty').val()) || 0;
+    var dqty = parseFloat($('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .dqty').val()) || 0;
+    var dstatus = dqty + ' / ' + qty;
+    $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .dstatus').text(dstatus);
+    $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .dstatus-value').val(dstatus);
+    calculateTotal();
+}
 
 
 //Delete product
@@ -981,6 +1032,7 @@ $('button[name="update_btn"]').on("click", function() {
 
     var edit_discount = $('input[name="edit_discount"]').val();
     var edit_qty = $('input[name="edit_qty"]').val();
+    var edit_d_qty = $('input[name="edit_d_qty"]').val();
     var edit_unit_price = $('input[name="edit_unit_price"]').val();
 
     if (parseFloat(edit_discount) > parseFloat(edit_unit_price)) {
@@ -992,6 +1044,12 @@ $('button[name="update_btn"]').on("click", function() {
         $('input[name="edit_qty"]').val(1);
         edit_qty = 1;
         alert("Quantity can't be less than 0");
+    }
+
+    if(edit_qty < edit_d_qty) {
+        $('input[name="edit_d_qty"]').val(edit_qty);
+        edit_d_qty = edit_qty;
+        alert("Delivered Quantity can't be less more than Quantity: " + edit_qty);
     }
 
     var tax_rate_all = <?php echo json_encode($tax_rate_all) ?>;
@@ -1030,8 +1088,30 @@ $('button[name="update_btn"]').on("click", function() {
     }
     product_discount[rowindex] = $('input[name="edit_discount"]').val();
     checkDiscount(edit_qty, false);
+    updateDstatus(rowindex);
     //checkQuantity(edit_qty, false);
     $('#editModal').modal('hide');
+});
+
+$("#myTable").on('click', '.dplus', function() {
+    rowindex = $(this).closest('tr').index();
+    var dqty = parseFloat($('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .dqty').val()) || 0;
+    var qty = parseFloat($('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .qty').val()) || 0;
+    if (dqty < qty) {
+        dqty++;
+    }
+    $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .dqty').val(dqty);
+    updateDstatus(rowindex);
+});
+
+$("#myTable").on('click', '.dminus', function() {
+    rowindex = $(this).closest('tr').index();
+    var dqty = parseFloat($('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .dqty').val()) || 0;
+    if (dqty > 0) {
+        dqty--;
+    }
+    $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .dqty').val(dqty);
+    updateDstatus(rowindex);
 });
 
 $("#myTable").on('click', '.plus', function() {
@@ -1504,6 +1584,9 @@ function edit(){
     var qty = $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ')').find('.qty').val();
     $('input[name="edit_qty"]').val(qty);
 
+    var dqty = $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ')').find('.dqty').val();
+    $('input[name="edit_d_qty"]').val(dqty ? dqty : qty);
+
     cur_product_id = $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .product-id').val();
     @if (isset($draft_product_discount))
         if (product_discount[rowindex] < 1) {
@@ -1687,6 +1770,19 @@ function calculateTotal() {
     });
     $("#total-qty").text(total_qty);
     $('input[name="total_qty"]').val(total_qty);
+
+    //Sum of delivered quantity
+    var total_dqty = 0;
+    $("table.order-list tbody .dqty").each(function(index) {
+        if ($(this).val() == '') {
+            total_dqty += 0;
+        } else {
+            total_dqty += parseFloat($(this).val());
+        }
+    });
+    $("#total-dqty").text(total_dqty);
+    $("#total-dstatus").text(total_dqty + '/' + total_qty);
+
 
     //Sum of discount
     var total_discount = 0;
